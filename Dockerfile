@@ -164,6 +164,12 @@ COPY Caddyfile /etc/caddy/Caddyfile
 COPY --chmod=0755 s6-overlay/ /etc/s6-overlay/
 # 登录 shell 会重置 PATH（Debian /etc/profile），把用户安装前缀补回；与 ENV PATH 同策略。
 COPY --chmod=0644 s6-overlay/scripts/profile-path.sh /etc/profile.d/dsh-path.sh
+# 镜像没有 USER，docker exec 默认 root；把 dsh 入口换成降权 shim，避免
+# `docker exec dsh dsh plugin add ...` 把 $DSH_HOME 写成 root:root。
+# 真实入口仍是 /usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js。
+RUN rm -f /usr/local/bin/dsh \
+    && cp /etc/s6-overlay/scripts/dsh-exec-shim.sh /usr/local/bin/dsh \
+    && chmod 0755 /usr/local/bin/dsh
 
 # 仅 Caddy 对外；dsh 只绑容器内 127.0.0.1
 EXPOSE 8443
