@@ -10,7 +10,12 @@ PGID="${PGID:-1000}"
 [ "${PUID}" = "0" ] && exit 0
 
 DSH_HOME_DIR="${DSH_HOME:-/data/dsh-home}"
-mkdir -p "${DSH_HOME_DIR}" /data/workspace
+# $HOME/.local 是运行期软件安装前缀（Dockerfile 里已把它的 bin 追加到 PATH 末尾）：
+# bin/lib/include/share 一并建好，装什么软件都能直接往里放，不用各装各的目录。
+# 下面的 chown -R 会把它一并交给 PUID。
+mkdir -p "${DSH_HOME_DIR}" /data/workspace \
+  "${DSH_HOME_DIR}/.local/bin" "${DSH_HOME_DIR}/.local/lib" \
+  "${DSH_HOME_DIR}/.local/include" "${DSH_HOME_DIR}/.local/share"
 
 # 主组不存在就建；app 用户保证存在（-o 允许与宿主机同 uid 的其他账号共存），
 # HOME 指向 dsh-home：node/npm/caddy 的缓存与点文件都落在持久卷里

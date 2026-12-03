@@ -141,6 +141,23 @@ RUN set -eux; \
 ENV PUID=1000 \
     PGID=1000 \
     DSH_HOME=/data/dsh-home
+
+# 运行期软件安装前缀：把 /data/dsh-home/.local/bin 追加到 PATH。
+# 这一条与具体装什么软件、用什么包管理器无关——任何安装最终都是「往某个前缀
+# 目录里写可执行文件」，只要那个前缀可写、且在 PATH 上，就能装、就能调用。
+# 直接原因：PATH 里现有的七个目录全部 root:root 755，运行期以 PUID 降权后一个
+# 都写不进去，安装的最后一步必然 EACCES。
+# 根本原因：容器里「可写路径」（只有 /data/dsh-home 和 /data/workspace 两个卷）
+# 和「可执行搜索路径」（PATH）是两个不相交的集合。镜像默认把「装软件」整个
+# 排除在运行期之外，只允许构建期做——所以无论装什么都会撞墙。
+# 这里把交集补上：$HOME/.local 是 Unix 标准用户前缀（bin/lib/include/share），
+# 也是 uv、pip --user 的默认落点，本来就在持久卷上。
+# 为什么追加在末尾而不是开头：这个目录普通用户可写，若排在前头，容器内就能用
+# 同名文件劫持 root 阶段 s6 脚本（user-setup / chsrc-mirror）对 find、chown、
+# chsrc 的解析，等于凭空开一条提权路径。放末尾则系统目录优先，只有系统里没有
+# 的名字才落到这里——正好就是「新装了一个软件」的场景。
+ENV PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/dsh-home/.local/bin"
+
 WORKDIR /data/workspace
 
 COPY Caddyfile /etc/caddy/Caddyfile
