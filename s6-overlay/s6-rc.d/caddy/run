@@ -2,15 +2,15 @@
 # Caddy 长驻服务。s6 各服务进程环境互相隔离，
 # 所以入口密码与 IP 白名单默认值都在本服务脚本内自足。
 set -e
-# 同 dsh/run：降权后 HOME 不能留在 /root（700 root:root，app 不可读写），
+. /etc/s6-overlay/scripts/lib.sh
+# 降权后 HOME 不能留在 /root（700 root:root，app 不可读写），
 # 否则 caddy 的存储/XDG 目录（默认 $HOME/.local/...）会踩 Permission denied
-export HOME="${DSH_HOME:-/data/dsh-home}"
-mkdir -p "${DSH_HOME:-/data/dsh-home}"
+prepare_home
 
 # basic auth 优先级：CADDY_HASH（bcrypt）> 文件 secret /run/secrets/dsh_password
 # > BASIC_AUTH_PASSWORD（明文）> 自动生成随机密码（持久化到 $DSH_HOME/INITIAL_PASSWORD.txt，重启沿用）
 if [ -z "${CADDY_HASH}" ]; then
-  PW_FILE="${DSH_HOME}/INITIAL_PASSWORD.txt"
+  PW_FILE="${DSH_HOME:-/data/dsh-home}/INITIAL_PASSWORD.txt"
   if [ -f /run/secrets/dsh_password ]; then
     PW="$(cat /run/secrets/dsh_password)"
   elif [ -n "${BASIC_AUTH_PASSWORD}" ]; then
@@ -43,6 +43,5 @@ mkdir -p /var/log/caddy
 # HOME 指向 dsh-home，Caddy 的数据/配置缓存落在持久卷里）；PUID=0 保持 root
 if [ "${PUID:-1000}" != "0" ]; then
   chown -R "${PUID:-1000}:${PGID:-1000}" /var/log/caddy
-  exec s6-setuidgid app caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
 fi
-exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+run_as_app caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

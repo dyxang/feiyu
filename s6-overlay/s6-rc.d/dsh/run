@@ -2,11 +2,11 @@
 # dsh 长驻服务。软件级重启：docker exec dsh s6-svc -r /run/service/dsh
 # （s6 会自动以新 token 重新拉起，Caddy 全程不受影响）
 set -e
+. /etc/s6-overlay/scripts/lib.sh
 # s6-setuidgid 只换 uid/gid、不改环境：进程仍带着 runc 给 root 的 HOME=/root，而 /root
 # 是 700 root:root——降权后 node/npm/pnpm 一读 $HOME 就 Permission denied（装插件即栽在这）。
 # HOME 指到持久卷：子进程的配置与缓存（.npm/.config/.cache）也随卷持久化
-export HOME="${DSH_HOME:-/data/dsh-home}"
-mkdir -p "${DSH_HOME:-/data/dsh-home}"
+prepare_home
 
 # pnpm store 钉死在 dsh-home 里：profiles/*/node_modules 的依赖就是这么链接过来的。
 # 不钉死的话，一旦 ~/.npmrc 的 store-dir 读不到（权限）或被换源工具覆写，
@@ -37,9 +37,6 @@ if [ -n "${DSH_PUBLIC_URL:-}" ]; then
 fi
 
 # 非 root 运行（app 用户由 user-setup 服务按 PUID/PGID 准备）；PUID=0 保持 root
-if [ "${PUID:-1000}" != "0" ]; then
-  # shellcheck disable=SC2086
-  exec s6-setuidgid app dsh web --port "${DSH_PORT:-3080}" ${DSH_ARGS}
-fi
+# 显式绑 127.0.0.1：安全分层依赖 Caddy 是唯一入口，不依赖 dsh 的默认绑定值
 # shellcheck disable=SC2086
-exec dsh web --port "${DSH_PORT:-3080}" ${DSH_ARGS}
+run_as_app dsh web --host 127.0.0.1 --port "${DSH_PORT:-3080}" ${DSH_ARGS}
