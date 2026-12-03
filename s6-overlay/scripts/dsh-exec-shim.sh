@@ -7,6 +7,7 @@
 # 用户）随后读不了，表现为插件装完不生效或直接 Permission denied。
 # 这里在入口处把 root 降回 app；PUID=0 的显式整容器 root 模式不降。
 set -e
+# shellcheck source=lib.sh
 . /etc/s6-overlay/scripts/lib.sh
 
 REAL=/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js

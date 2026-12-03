@@ -1,0 +1,3 @@
+# s6 脚本在容器里以绝对路径 /etc/s6-overlay/scripts/lib.sh 引用公共库，
+# 仓库中不存在该路径；source= 指令按脚本自身目录解析，本地与 CI 都能校验到真实文件。
+source-path=SCRIPTDIR

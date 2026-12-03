@@ -5,6 +5,7 @@
 # 注意：本脚本由 s6-rc.d/chsrc-mirror/up 以 execline 包装调用；
 # s6-rc 的 up 文件必须是 execline 而不是 shell（#! 在那里会被当注释忽略）。
 set -e
+# shellcheck source=lib.sh
 . /etc/s6-overlay/scripts/lib.sh
 if ! command -v chsrc >/dev/null 2>&1; then
   exit 0
