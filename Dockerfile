@@ -68,14 +68,12 @@ ENV TZ=Asia/Shanghai \
 #   重启 dsh：       docker exec dsh s6-svc -r /run/service/dsh
 #   停 / 启 dsh：    docker exec dsh s6-svc -d /run/service/dsh（-u 启动）
 #   重载 Caddy 配置： docker exec dsh caddy reload --config /etc/caddy/Caddyfile
+# 构建期架构映射：s6-overlay / chsrc 的二进制名只在这个脚本里维护。
+# 放在下载层之前，避免改映射时连累上面的 apt 缓存。
+COPY --chmod=0755 build/arch-map.sh /usr/local/bin/arch-map
+
 RUN set -eux; \
-    case "${TARGETARCH}" in \
-      amd64)   s6_arch=x86_64  ;; \
-      arm64)   s6_arch=aarch64 ;; \
-      arm)     s6_arch=armhf   ;; \
-      riscv64) s6_arch=riscv64 ;; \
-      *) echo "s6-overlay: 不支持的架构 ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
+    s6_arch="$(arch-map s6)"; \
     base="https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}"; \
     curl -fsSL "${base}/s6-overlay-noarch.tar.xz" -o /tmp/s6-overlay-noarch.tar.xz; \
     curl -fsSL "${base}/s6-overlay-${s6_arch}.tar.xz" -o "/tmp/s6-overlay-${s6_arch}.tar.xz"; \
@@ -114,13 +112,7 @@ ARG CHSRC_VERSION=latest
 ARG CHSRC_REFRESH=0
 RUN set -eux; \
     echo "chsrc: version=${CHSRC_VERSION} refresh=${CHSRC_REFRESH}"; \
-    case "${TARGETARCH}" in \
-      amd64) chsrc_arch=x64 ;; \
-      arm64) chsrc_arch=aarch64 ;; \
-      arm)   chsrc_arch=armv7 ;; \
-      riscv64) chsrc_arch=riscv64 ;; \
-      *) echo "chsrc: 不支持的架构 ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
+    chsrc_arch="$(arch-map chsrc)"; \
     if [ "${CHSRC_VERSION}" = "latest" ]; then \
       want="https://github.com/RubyMetric/chsrc/releases/latest/download/chsrc-${chsrc_arch}-linux"; \
       spare="https://gitee.com/RubyMetric/chsrc/releases/download/pre/chsrc-${chsrc_arch}-linux"; \
