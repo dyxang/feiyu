@@ -12,11 +12,15 @@
 		}
 	}
 
-	@denied not remote_ip {$ALLOWED_IPS}
-	respond @denied 403
+	# route {} 强制按字面顺序执行：默认的指令排序会把 basic_auth 排在 respond 之前，
+	# 导致未认证请求先撞 401，IP 白名单根本拦不住（且任何 IP 都能打 basic auth）。
+	route {
+		@denied not remote_ip {$ALLOWED_IPS}
+		respond @denied 403
 
-	basic_auth {
-		dsh {$CADDY_HASH}
+		basic_auth {
+			dsh {$CADDY_HASH}
+		}
+		reverse_proxy 127.0.0.1:{$DSH_PORT:3080}
 	}
-	reverse_proxy 127.0.0.1:{$DSH_PORT:3080}
 }
