@@ -50,7 +50,7 @@ jobs:
       # -s sh：脚本的 shebang 是 /command/with-contenv sh，shellcheck 不认识这个解释器路径
       - name: shellcheck 服务脚本
         run: |
-          shellcheck -s sh s6-overlay/scripts/*.sh s6-overlay/s6-rc.d/*/run
+          shellcheck -s sh s6-overlay/scripts/*.sh s6-overlay/s6-rc.d/*/run build/arch-map.sh
 
   # ---- 体检第二层：冒烟测试。构建通过 ≠ 能跑，把容器真的跑起来才算数 ----
   smoke:
@@ -69,7 +69,7 @@ jobs:
           platforms: linux/amd64
           push: false
           load: true
-          tags: dsh-harness:smoke
+          tags: feiyu:smoke
           build-args: |
             CHSRC_REFRESH=${{ github.run_id }}
           cache-from: type=gha
@@ -85,7 +85,7 @@ jobs:
             -v "$PWD/codespace:/data/workspace" \
             -v "$PWD/data/dsh-home:/data/dsh-home" \
             --security-opt no-new-privileges \
-            dsh-harness:smoke
+            feiyu:smoke
 
       - name: 等待就绪（判据与镜像 HEALTHCHECK 一致：非 502/503 响应）
         run: |
