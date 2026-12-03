@@ -57,21 +57,29 @@ Tailscale 用你自己已有的容器，本仓库只管 dsh 这一个容器。
 | 只绑指定网卡 | compose 里 ports 改成 `"<NAS局域网IP>:8443:8443"` |
 | 换镜像源/回官方源 | 镜像内置 [chsrc](https://github.com/RubyMetric/chsrc)：容器启动时后台按实际网络测速，自动为 apt / npm / pnpm / pip / uv 选最快国内镜像；手动重测 `docker exec -it dsh chsrc set <dish>`，回官方源 `docker exec -it dsh chsrc reset <dish>`，日志 `/var/log/chsrc.log` |
 | 只重启 dsh / 重载 Caddy（容器不动） | `docker exec dsh s6-svc -r /run/service/dsh`（token 会换新，重新从日志取）；改了 Caddyfile 后 `docker exec dsh caddy reload --config /etc/caddy/Caddyfile` |
-| 非 root 运行（默认启用） | dsh/Caddy 以 `PUID`/`PGID`（默认 1000）运行，不要用 compose 的 `user:` 改；NAS 上 `id <你的用户名>` 查 uid/gid 后在 `.env` 设置，`PUID=0` 回退 root（整容器 root，可直接 apt，见下文「运行期安装软件」）。首次启动自动接管 `data/dsh-home` 所有权，`codespace/` 只接管顶层（大目录不递归，属主不对时请自行 chown） |
+| 非 root 运行（默认启用） | dsh/Caddy 以 `PUID`/`PGID`（默认 1000）运行，不要用 compose 的 `user:` 改；NAS 上 `id <你的用户名>` 查 uid/gid 后在 `.env` 设置，`PUID=0` 回退 root（整个服务栈以 root 启动，agent 的 bash 也跟着是 root；这是部署身份，不是装软件时切换的开关，见下文「运行期安装软件」）。首次启动自动接管 `data/dsh-home` 所有权，`codespace/` 只接管顶层（大目录不递归，属主不对时请自行 chown） |
 | 缓存持久化 | 解开 compose 里 `uv` 那行注释 |
 
-### 运行期安装软件（两种模式）
+### 运行期安装软件
 
-镜像里的系统目录（`/usr`、`/usr/local`、PATH 默认的七个目录）全部 root 拥有，运行期默认按 `PUID` 降权，所以“能不能装”只取决于两件事：**落点是否可写**、**落点是否在 PATH**。按需选一种：
+镜像里的系统目录（`/usr`、`/usr/local`、PATH 默认的七个目录）全部 root 拥有，运行期默认按 `PUID` 降权，所以“能不能装”只取决于两件事：**落点是否可写**、**落点是否在 PATH**。
 
-| 模式 | 怎么装 | 适合 | 代价 |
-|---|---|---|---|
-| **默认：用户前缀**（`PUID≠0`，推荐） | 装进 `$HOME/.local`：`./configure --prefix="$HOME/.local"`、`pip install --user`、静态二进制放进 `~/.local/bin`、npm 全局前缀设为 `~/.local` | 绝大多数 CLI、开发工具、语言包、源码编译软件 | 不接受用户前缀的包（必须写 `/usr` 的）装不了 |
-| **显式 root**（`PUID=0`） | `.env` 设 `PUID=0` 后 `docker compose up -d`，容器内直接 `apt-get install ...` | apt 系统包、daemon、系统库 | dsh/Caddy 都以 root 跑；容器写出的文件属主是 root；安装只在当前容器可写层，`docker compose down` 重建后丢失（重装即可） |
+**默认：用户前缀（agent 和容器内终端都走这条）**
 
-默认模式下 `$HOME/.local/{bin,lib,include,share}` 首次启动自动创建，`.local/bin` 已在 PATH（Docker ENV + `/etc/profile.d/dsh-path.sh`），`docker exec`、登录 shell、dsh 的 bash 子进程都覆盖。装完直接敲命令，不用改镜像。
+装进 `$HOME/.local`：`./configure --prefix="$HOME/.local"`、`pip install --user`、静态二进制放进 `~/.local/bin`、语言包管理器把全局前缀设为 `~/.local`。适合绝大多数 CLI、开发工具、语言包、源码编译软件。`$HOME/.local/{bin,lib,include,share}` 首次启动自动创建，`.local/bin` 已在 PATH（Docker ENV + `/etc/profile.d/dsh-path.sh`），`docker exec`、登录 shell、dsh 的 bash 子进程都覆盖。装完直接敲命令，不用改镜像、不用重启容器。
 
-临时装系统包也可以 `docker exec -it dsh bash`（镜像没有 `USER`，默认就是 root）；在里面跑 `dsh ...` 时入口 shim 会按 `PUID` 自动降回 app，避免把 `$DSH_HOME` 写成 root 所有。
+**要装 apt/系统包：在运行中的容器里显式以 root 执行，不重启任何东西**
+
+```bash
+docker exec -u 0 -it dsh bash        # 进去就是 root（镜像本来没有 USER）
+apt-get update && apt-get install -y <包名>
+# 或不进交互 shell：
+docker exec -u 0 dsh apt-get install -y <包名>
+```
+
+装完立刻可用，容器不重启、不重建、当前内容不丢。代价只有一个：这些包在容器可写层，`docker restart` 还在，但容器重建（`docker compose down/up`、镜像更新）后消失——这是 Docker 的正常语义，临时工具不必进镜像；要长期保留的软件写进 Dockerfile，由 CI 重建。
+
+**关于 `PUID=0`**：它是**部署身份**——让 dsh/Caddy 服务本身以 root 启动（agent 的 bash 工具也跟着是 root），**不是“装软件时切换的开关”**。改它必须重建容器，容器层里装着的东西会没，所以不要为了装一个软件去改 PUID。默认保持 `PUID=1000`；只有你确定“这个容器里的 agent 永远以 root 跑”时才在首次部署时设 `PUID=0`。
 
 NAS 上的目录结构（挂载均为 compose 相对路径，相对 docker-compose.yml 所在目录）：
 
