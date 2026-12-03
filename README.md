@@ -1,4 +1,4 @@
-# dsh-harness-docker
+# feiyu
 
 DeepSeek Harness（`dsh`）+ Caddy（IP 白名单 + basic auth）+ Node.js 24 + Python 3.11（uv 可按项目装任意新版）的 Docker 镜像。
 Tailscale 用你自己已有的容器，本仓库只管 dsh 这一个容器。
@@ -29,8 +29,8 @@ Tailscale 用你自己已有的容器，本仓库只管 dsh 这一个容器。
 
 ### 快速开始（只改一处）
 
-1. **出镜像**：把本仓库 push 到你的 GitHub，等 Actions 首次构建完成（绿勾）。之后 CI 每周一自动重建（拉最新底座补丁与 dsh 新版）→ Trivy 漏洞扫描（发现 HIGH/CRITICAL 时该次运行标红）；默认仅 linux/amd64，NAS 是 ARM 时在 workflow 里把 platforms 改成 `linux/amd64,linux/arm64`。
-2. **部署**：NAS 上新建一个文件夹，把 `docker-compose.yml` 拷进去——文件顶部注释就是完整步骤。把 `image:` 行里的 `your-name` 换成你的 GitHub 用户名（或同目录建 `.env` 设 `DSH_IMAGE`），然后：
+1. **出镜像**：把本仓库 push 到你的 GitHub，到 Actions → build-image 手动触发一次（`workflow_dispatch`），等 check / smoke / publish 全绿。当前 workflow 只保留手动触发，没有启用 push / 每周 schedule；要恢复自动重建，解开 `.github/workflows/docker-image.yml` 顶部两段注释。Trivy 漏洞扫描发现 HIGH/CRITICAL 时该次运行标红；默认仅 linux/amd64，NAS 是 ARM 时在 workflow 里把 platforms 改成 `linux/amd64,linux/arm64`。
+2. **部署**：NAS 上新建一个文件夹，把 `docker-compose.yml` 拷进去——文件顶部注释就是完整步骤。如果你 fork 了仓库，把 `image:` 行里的 `dyxang` 换成你的 GitHub 用户名（或同目录建 `.env` 设 `DSH_IMAGE`），然后：
 
    ```bash
    docker compose up -d
@@ -55,10 +55,10 @@ Tailscale 用你自己已有的容器，本仓库只管 dsh 这一个容器。
 | 收紧 IP 白名单 | `.env` 里设 `ALLOWED_IPS`，例如 `ALLOWED_IPS=192.168.1.23 100.64.0.0/10` |
 | 过 dsh 自己那层认证 | `.env` 里设 `DSH_TRUSTED_HOSTS`（浏览器地址栏里的主机名/IP，空格分隔），并设 `DSH_PUBLIC_URL=http://<NAS局域网IP>:8443` 让启动日志直接打印可点开的带 token 地址 |
 | 只绑指定网卡 | compose 里 ports 改成 `"<NAS局域网IP>:8443:8443"` |
-| 换镜像源/回官方源 | 镜像内置 [chsrc](https://github.com/RubyMetric/chsrc)：容器启动时后台按实际网络测速，自动为 apt / npm / pnpm / pip / uv 选最快国内镜像；手动重测 `docker exec -it dsh chsrc set <dish>`，回官方源 `docker exec -it dsh chsrc reset <dish>`，日志 `/var/log/chsrc.log` |
+| 换镜像源/回官方源 | 镜像内置 [chsrc](https://github.com/RubyMetric/chsrc)：容器启动时后台按实际网络测速，自动为 apt / npm / pnpm / pip / uv 选最快国内镜像；手动重测 `docker exec -u app -e HOME=/data/dsh-home -it dsh chsrc set <dish>`，回官方源把 `set` 换成 `reset`，日志 `/var/log/chsrc.log` |
 | 只重启 dsh / 重载 Caddy（容器不动） | `docker exec dsh s6-svc -r /run/service/dsh`（token 会换新，重新从日志取）；改了 Caddyfile 后 `docker exec dsh caddy reload --config /etc/caddy/Caddyfile` |
 | 非 root 运行（默认启用） | dsh/Caddy 以 `PUID`/`PGID`（默认 1000）运行，不要用 compose 的 `user:` 改；NAS 上 `id <你的用户名>` 查 uid/gid 后在 `.env` 设置，`PUID=0` 回退 root（整个服务栈以 root 启动，agent 的 bash 也跟着是 root；这是部署身份，不是装软件时切换的开关，见下文「运行期安装软件」）。首次启动自动接管 `data/dsh-home` 所有权，`codespace/` 只接管顶层（大目录不递归，属主不对时请自行 chown） |
-| 缓存持久化 | 解开 compose 里 `uv` 那行注释 |
+| 缓存持久化 | uv 缓存落在 `data/dsh-home/.local/share/uv`，已随 `data/dsh-home` 卷持久化，无需额外挂载 |
 
 ### 运行期安装软件
 
@@ -84,7 +84,7 @@ docker exec -u 0 dsh apt-get install -y <包名>
 NAS 上的目录结构（挂载均为 compose 相对路径，相对 docker-compose.yml 所在目录）：
 
 ```
-dsh-harness-docker/      # 你新建的部署文件夹（名字随意）
+feiyu/                    # 你新建的部署文件夹（名字随意）
 ├── docker-compose.yml   # 从本仓库拷入的部署文件
 ├── .env                 # 可选，不建也行
 ├── codespace/           # 代码持久化：dsh 工作区根目录（项目放这里）
@@ -106,7 +106,7 @@ dsh-harness-docker/      # 你新建的部署文件夹（名字随意）
 
 ## 更新
 
-镜像由 CI 每周一自动重建（拉最新底座补丁与 dsh 新版），Trivy 扫描发现 HIGH/CRITICAL 漏洞时该次运行标红，看到后 `docker compose pull` 前先确认下个版本是否已修；NAS 上手动更新：
+镜像更新：在 Actions → build-image 手动触发一次（`workflow_dispatch`）；若解开了 workflow 顶部的 schedule 注释，则会每周一自动重建（拉最新底座补丁与 dsh 新版）。Trivy 扫描发现 HIGH/CRITICAL 漏洞时该次运行标红，看到后 `docker compose pull` 前先确认下个版本是否已修；NAS 上手动更新：
 
 ```bash
 docker compose pull && docker compose up -d
@@ -119,7 +119,7 @@ docker compose pull && docker compose up -d
 | Node.js | 24 LTS | 2028-04 |
 | Python | 3.11（Debian 维护，补丁回移植） | 2028-06（更新版用 uv 按项目装） |
 | Debian 底座 | 12 bookworm | 2028 |
-| dsh / uv / Caddy / pnpm | 跟随上游 | 每周重建自动跟进 |
+| dsh / uv / Caddy / pnpm | 跟随上游 | 重建镜像时跟进 |
 
 镜像内置 [chsrc](https://github.com/RubyMetric/chsrc)（默认跟随 GitHub 最新正式版，每次重建自动升级；需要可复现时用 `--build-arg CHSRC_VERSION=v0.2.7` 固定）：容器启动时在后台按实际网络测速，自动把 apt / npm / pnpm / pip / uv 换到最快的国内镜像，不写死任何源，换网络环境无需改配置，详情见容器内 `/var/log/chsrc.log`。chsrc 为 GPL-3.0 软件，随镜像分发需遵守其许可证。
 

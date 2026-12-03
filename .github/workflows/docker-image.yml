@@ -69,7 +69,7 @@ jobs:
           platforms: linux/amd64
           push: false
           load: true
-          tags: dsh-harness:smoke
+          tags: feiyu:smoke
           build-args: |
             CHSRC_REFRESH=${{ github.run_id }}
           cache-from: type=gha
@@ -85,7 +85,7 @@ jobs:
             -v "$PWD/codespace:/data/workspace" \
             -v "$PWD/data/dsh-home:/data/dsh-home" \
             --security-opt no-new-privileges \
-            dsh-harness:smoke
+            feiyu:smoke
 
       - name: 等待就绪（判据与镜像 HEALTHCHECK 一致：非 502/503 响应）
         run: |
