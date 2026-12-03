@@ -37,14 +37,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# 安全：node:24-bookworm-slim 底座自带的 PAM 是 1.5.2-6+deb12u2，
-# 有 CVE-2025-6020（linux-pam 目录遍历，HIGH）。修复版 1.5.2-6+deb12u3 在 bookworm-security 源，
-# 定向升级这 4 个包即可（libpam-modules 依赖带入其余三个），不影响底座其他包、层增量极小。
+# 安全：node:24-bookworm-slim 底座自带若干落后于 bookworm-security 的包，在此定向升级。
+# 不写死目标版本号，升到构建时 security 源能拿到的最新版——修复版后来才发布也没关系，
+# 下次重建自动跟进（Trivy 的 ignore-unfixed 会放过修复版尚未发布的 CVE）：
+# - PAM 1.5.2-6+deb12u2：CVE-2025-6020（目录遍历，HIGH），需 1.5.2-6+deb12u3；
+#   libpam-modules 依赖带入其余三个包，不影响底座其他包、层增量极小。
+# - libzstd1 1.5.4+dfsg2-5：CVE-2026-124851（未初始化缓冲区信息泄露，HIGH），需 +deb12u1。
+# - zlib1g 1:1.2.13.dfsg-1：CVE-2026-85091（gz_vacate() 堆溢出，HIGH），需 +deb12u1。
 # apt-get update 后从 security 源取最新；残留索引同层清掉。
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends --only-upgrade \
-      libpam0g libpam-modules libpam-modules-bin libpam-runtime; \
+      libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+      libzstd1 zlib1g; \
     rm -rf /var/lib/apt/lists/*
 
 # 可选，默认关闭以控制体积：需要 C 编译栈时传 --build-arg INSTALL_BUILD_TOOLS=1。
