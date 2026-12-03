@@ -4,3 +4,30 @@
 # 该问题只能等上游 caddy 镜像重建；漏洞位于 x/net/html，caddy 不解析不可信 HTML，实际不可达。
 # 移除条件：上游 caddy:2 镜像的 x/net 升到 >=0.62.0。
 CVE-2026-78661
+
+# npm@latest（12.x）自带的 tar 仍是 ^7.5.22（/usr/local/lib/node_modules/npm/node_modules/tar），
+# 以下 19 个 HIGH 均需 tar >= 8.0.2 才修复；7.x 线止步 7.5.24（仅修 CVE-2026-140242），无处可升。
+# tar 8.0 是破坏性重写：移除 Node streams / callback API 与 subpath exports，npm 的 pacote 22
+# 仍声明依赖 tar ^7；实测把 tar@8.1.0 换进 npm 12.2.3 后 `npm install` 在解压阶段立即失败，
+# 无法在镜像内单点替换。漏洞面为 npm 解压 registry tarball 时的 DoS / symlink 路径类问题，
+# 镜像内 npm 仅用于安装软件，攻击前提是安装恶意构造的包。
+# 移除条件：npm 发版捆到 tar >= 8.0.2（盯 npm/cli 与 pacote 对 tar 8 的迁移），升级后删掉这批行。
+CVE-2026-140230
+CVE-2026-140231
+CVE-2026-140234
+CVE-2026-140235
+CVE-2026-140236
+CVE-2026-140238
+CVE-2026-140239
+CVE-2026-140240
+CVE-2026-140241
+CVE-2026-140242
+CVE-2026-140244
+CVE-2026-140245
+CVE-2026-140246
+CVE-2026-140247
+CVE-2026-140248
+CVE-2026-140249
+CVE-2026-140250
+CVE-2026-140251
+CVE-2026-140252
