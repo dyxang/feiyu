@@ -12,10 +12,10 @@ ARG TARGETARCH=amd64
 ARG S6_OVERLAY_VERSION=3.2.1.0
 
 # 构建期 apt 走官方源（CI 在境外，走国内源反而慢）；运行时的换源交给内置的 chsrc。
-# xz-utils 用于解压 s6-overlay；tini 已移除——1 号进程交给 s6 的 /init，
-# 职责更全：信号转发 + 僵尸回收 + 各服务崩溃自动拉起
-# P6：裸 Debian slim 缺大量常规工具，脚本经常 command not found，这里补齐「小而高频」的一批。
-# wget 由 curl 覆盖故不单装；编译器（build-essential，约 250–350MB）单独做成可选层见下方。
+# xz-utils 用于解压 s6-overlay。tini 已移除，1 号进程交给 s6 的 /init：
+# 它负责信号转发、回收僵尸进程，并在各服务崩溃后自动拉起。
+# 裸 Debian slim 缺少大量常规工具，脚本经常 command not found，这里补齐一批高频小工具。
+# wget 由 curl 覆盖，不单独安装；编译器（build-essential，约 250–350MB）单独做成可选层，见下方。
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xz-utils \
       git \
@@ -47,8 +47,8 @@ RUN set -eux; \
       libpam0g libpam-modules libpam-modules-bin libpam-runtime; \
     rm -rf /var/lib/apt/lists/*
 
-# P6（可选，默认关闭以控体积）：需要 C 编译栈时 --build-arg INSTALL_BUILD_TOOLS=1。
-# 日常 node/python + pnpm 装插件并不需要 gcc/make；apk-reverse、node-gyp 原生模块等再开。
+# 可选，默认关闭以控制体积：需要 C 编译栈时传 --build-arg INSTALL_BUILD_TOOLS=1。
+# 日常的 node/python + pnpm 装插件不需要 gcc/make；apk-reverse、node-gyp 原生模块等场景再打开。
 ARG INSTALL_BUILD_TOOLS=0
 RUN set -eux; \
     if [ "${INSTALL_BUILD_TOOLS}" = "1" ]; then \
@@ -58,7 +58,7 @@ RUN set -eux; \
       echo "build-essential 未安装（INSTALL_BUILD_TOOLS=${INSTALL_BUILD_TOOLS}）；需要编译请 --build-arg INSTALL_BUILD_TOOLS=1 重建"; \
     fi
 
-# P7：统一时区与 locale（避免 UTC / POSIX 导致的日志时间与 UTF-8 排序/编码差异，可按组织习惯改 TZ）
+# 统一时区与 locale，避免 UTC / POSIX 导致的日志时间和 UTF-8 排序/编码差异（可按组织习惯改 TZ）。
 ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
@@ -87,11 +87,11 @@ RUN set -eux; \
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY --from=uv /uv /uvx /usr/local/bin/
 
-# 先升级 npm：node:24 自带的 npm 11 捆了 undici 6.28.0 / brace-expansion 5.0.9（HIGH CVE），npm 12 已修复
-# pnpm 预装进镜像，容器内开箱即用；三个 dsh 子包把 undici 精确锁死在 8.11.2（HIGH CVE 需 8.12.2），
-# 精确版本无法用 overrides 修正，直接用 npm 官方 tarball 替换 dsh 下那份副本
-# （与安装放在同一层：跨层删除不会回收下层空间，旧副本会以死重形式留在镜像里）
-# /root/.npm 是本轮全部下载 tarball 的缓存（npm/pnpm/dsh/undici），装完即死重，同层清掉
+# 先升级 npm：node:24 自带的 npm 11 捆了 undici 6.28.0 / brace-expansion 5.0.9（HIGH CVE），npm 12 已修复。
+# pnpm 预装进镜像，容器内开箱即用。三个 dsh 子包把 undici 精确锁死在 8.11.2（HIGH CVE 需 8.12.2），
+# 精确版本无法用 overrides 修正，所以直接用 npm 官方 tarball 替换 dsh 下那份副本。
+# 替换和安装放在同一层：跨层删除不会回收下层空间，旧副本会以死重形式留在镜像里。
+# /root/.npm 是本轮所有下载（npm/pnpm/dsh/undici）的缓存，装完即死重，同层清掉。
 RUN set -eux; \
     npm install -g npm@latest; \
     npm install -g pnpm; \
@@ -105,9 +105,9 @@ RUN set -eux; \
     mv package "$target/undici"; \
     cd /; rm -rf "$tmp" /root/.npm
 
-# 内置 chsrc（换源工具）：默认跟随 GitHub 最新正式版；CHSRC_VERSION 可固定版本。
-# 放在 COPY 配置/服务脚本之前：配置或服务脚本改动不会触发重新下载 chsrc；
-# CHSRC_REFRESH 由 CI 每次重置，避免构建缓存复用旧包，又能让拉取失败只影响这一层。
+# 内置 chsrc（换源工具）：默认跟随 GitHub 最新正式版，可用 CHSRC_VERSION 固定版本。
+# 它放在 COPY 配置和服务脚本之前，配置或服务脚本改动不会触发重新下载。
+# CI 每次重置 CHSRC_REFRESH，避免构建缓存复用旧包；拉取失败也只影响这一层。
 ARG CHSRC_VERSION=latest
 ARG CHSRC_REFRESH=0
 RUN set -eux; \
@@ -126,28 +126,25 @@ RUN set -eux; \
     chmod +x /usr/local/bin/chsrc; \
     chsrc --version
 
-# 运行期参数（PUID/PGID/DSH_HOME）与 WORKDIR 放在末尾：这些是运行时才生效的元数据，
-# 调整默认值时不至于连带失效前面的大层（apt/npm/chsrc）。
-# PUID/PGID：容器内进程以此身份运行（非 root），默认 1000；NAS 上用 id <用户名> 查询，
-# 设 PUID=0 保持 root 兼容旧行为。user-setup 服务会在启动时按这两个值准备用户与目录所有权
+# 运行期参数（PUID/PGID/DSH_HOME）与 WORKDIR 放在文件末尾：它们只在运行时生效，
+# 调整默认值不会让前面的大层（apt/npm/chsrc）缓存失效。
+# PUID/PGID 是容器内进程的运行身份（非 root，默认 1000）；NAS 上用 id <用户名> 查询。
+# 设 PUID=0 会保持 root，兼容旧行为。user-setup 服务启动时会按这两个值准备用户和目录所有权。
 ENV PUID=1000 \
     PGID=1000 \
     DSH_HOME=/data/dsh-home
 
 # 运行期软件安装前缀：把 /data/dsh-home/.local/bin 追加到 PATH。
-# 这一条与具体装什么软件、用什么包管理器无关——任何安装最终都是「往某个前缀
-# 目录里写可执行文件」，只要那个前缀可写、且在 PATH 上，就能装、就能调用。
-# 直接原因：PATH 里现有的七个目录全部 root:root 755，运行期以 PUID 降权后一个
-# 都写不进去，安装的最后一步必然 EACCES。
-# 根本原因：容器里「可写路径」（只有 /data/dsh-home 和 /data/workspace 两个卷）
-# 和「可执行搜索路径」（PATH）是两个不相交的集合。镜像默认把「装软件」整个
-# 排除在运行期之外，只允许构建期做——所以无论装什么都会撞墙。
-# 这里把交集补上：$HOME/.local 是 Unix 标准用户前缀（bin/lib/include/share），
-# 也是 uv、pip --user 的默认落点，本来就在持久卷上。
-# 为什么追加在末尾而不是开头：这个目录普通用户可写，若排在前头，容器内就能用
-# 同名文件劫持 root 阶段 s6 脚本（user-setup / chsrc-mirror）对 find、chown、
-# chsrc 的解析，等于凭空开一条提权路径。放末尾则系统目录优先，只有系统里没有
-# 的名字才落到这里——正好就是「新装了一个软件」的场景。
+# 不管装什么软件、用什么包管理器，安装的最后一步都是往某个前缀目录写可执行文件；
+# 只要这个前缀可写、又在 PATH 上，就能装，也能调用。
+# 镜像里 PATH 的七个目录都是 root:root 755，运行期按 PUID 降权后一个也写不进去，安装必然 EACCES。
+# 容器里可写的只有 /data/dsh-home 和 /data/workspace 两个卷，它们与 PATH 本来没有交集。
+# 镜像默认把“装软件”限定在构建期，所以运行期无论装什么都会撞墙。
+# $HOME/.local 是 Unix 标准的用户前缀（bin/lib/include/share），也是 uv、pip --user
+# 的默认落点，本来就在持久卷上。
+# 之所以追加在末尾：这个目录普通用户可写，如果排在前头，就能用同名文件劫持 root 阶段
+# s6 脚本（user-setup / chsrc-mirror）对 find、chown、chsrc 的解析，等于多开一条提权路径。
+# 放在末尾让系统目录优先，只有系统里没有的名字才落到这里——正好是“新装了一个软件”的场景。
 ENV PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/dsh-home/.local/bin"
 
 WORKDIR /data/workspace
