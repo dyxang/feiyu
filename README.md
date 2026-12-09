@@ -97,7 +97,7 @@ feiyu/                    # 你新建的部署文件夹（名字随意）
 | 层 | 措施 | 是否影响 NAS 其他应用 |
 |---|---|---|
 | 服务内 | Caddy `remote_ip` 白名单，默认内网+tailnet+回环，`.env` 可收紧 | 否（只作用于 8443 这一个端口） |
-| 服务内 | Caddy basic auth（bcrypt，用户名 `dsh`） | 否 |
+| 服务内 | Caddy basic auth（bcrypt，用户名 `dsh`），通过一次后下发一年期会话 cookie，之后免登录 | 否 |
 | 容器内 | `dsh web` 只绑 127.0.0.1，不直接暴露 | 否 |
 | tailnet | **推荐**：在 Tailscale 管理台配 ACL，限定只有你的设备能访问 NAS | 否（ACL 只管 tailnet 流量） |
 | NAS 防火墙 | **不推荐**：全局规则容易影响 NAS 上其他服务的入站 | 可能误伤 |
@@ -127,6 +127,16 @@ docker compose pull && docker compose up -d
 
 - **403 Forbidden**：来源 IP 不在白名单。远程访问时先确认 Caddy 看到的来源 IP（`docker exec dsh grep '"status":403' /var/log/caddy/access.log*`，访问日志写容器内文件，不再混进 `docker logs`），必要时加进 `ALLOWED_IPS`
 - **401 进不去**：自动生成时密码在 `data/dsh-home/INITIAL_PASSWORD.txt`，或你 `.env` 里设置的密码；用户名固定为 `dsh`
+- **还是天天要输密码**：正常情况下密码只需输一次——通过后 Caddy 会下发一年期 `dsh_session` cookie，之后同一浏览器直接进。仍然反复要密码时按顺序查：
+  1. 浏览器是不是在用隐私/无痕模式，或设了「关闭时清除 cookie」——这两种情况每次都是新会话，cookie 存不住，属于浏览器行为
+  2. `.env` 里是否设了 `CADDY_SESSION_ENABLED=0`（关掉即退回每次都要密码）
+  3. 换过域名/端口：cookie 按主机名隔离，`192.168.1.23:8443` 和 `nas:8443` 互不共享，各需登录一次
+  4. 想让**所有设备**的已登录状态一起失效（换密码、怀疑泄露）：删掉容器里的令牌文件再重启容器
+     ```bash
+     docker exec dsh rm -f /data/dsh-home/.caddy-session-token
+     docker compose restart
+     ```
+- **主动退出登录**：浏览器访问 `http://<你的地址>:8443/__logout`，只清本浏览器的会话 cookie，不影响其他设备
 - **"dsh web authentication required; reopen the URL printed by dsh web"**：这是 `dsh web` 自己的浏览器认证（在 Caddy basic auth 之内还有一层），不是密码错了。它有两道门：
   1. **Host 信任栅栏**：`dsh web` 只信任 loopback、绑定地址和 `--trusted-host` 点名的地址。你从浏览器经 Caddy 访问时 Host 是 NAS 地址，不在列表里——页面能开，但每个 API 调用都 403（如 `llm/listProviders failed: HTTP 403`）。解法：`.env` 设 `DSH_TRUSTED_HOSTS=192.168.1.23 100.101.102.103`（填你地址栏里实际用的主机名/IP，host 或 host:port，不带端口匹配任意端口，空格分隔多个），重建镜像并 `docker compose up -d`（容器内 dsh 服务脚本会自动探测 dsh 版本并透传）。
   2. **一次性启动 token**：`dsh web` 每次启动都生成新 token 并打印在日志里，浏览器首次访问带 token 的 URL 会换取会话 cookie，之后正常访问。解法：`docker logs dsh | grep "dsh web:"` 找到打印的地址，把其中 `?token=...` 手工拼到你自己的外部地址后面打开一次。设了 `DSH_PUBLIC_URL`（需 dsh ≥0.2.3-alpha.2，当前 latest 0.2.2-rc.5 不支持、会被自动忽略）时，日志打印的就是可直接点开的外部地址。

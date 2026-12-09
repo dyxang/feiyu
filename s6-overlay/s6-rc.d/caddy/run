@@ -33,6 +33,32 @@ if [ -z "${CADDY_HASH}" ]; then
   echo "=================================================="
 fi
 
+# 免登录会话：basic auth 只验一次，之后靠 cookie 放行，避免浏览器每次重启、
+# 每次新开隐私窗口、或 cookie 被清掉后都要重新输密码。
+# 关闭方式：.env 设 CADDY_SESSION_ENABLED=0，行为退回「每个新会话都要 basic auth」。
+# 令牌持久化在 $DSH_HOME/.caddy-session-token，重启沿用；删掉该文件并重启容器
+# = 让所有设备上已登录的浏览器一起失效（换密码或怀疑泄露时这么做）。
+: "${CADDY_SESSION_ENABLED:=1}"
+: "${CADDY_SESSION_TTL:=31536000}"   # 一年，单位秒
+if [ "${CADDY_SESSION_ENABLED}" = "1" ]; then
+  TOKEN_FILE="${DSH_HOME:-/data/dsh-home}/.caddy-session-token"
+  if [ -f "${TOKEN_FILE}" ]; then
+    CADDY_SESSION="$(cat "${TOKEN_FILE}")"
+  else
+    # 32 字节 → 64 位十六进制；只用 od/tr，不依赖 openssl
+    CADDY_SESSION="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf '%s\n' "${CADDY_SESSION}" > "${TOKEN_FILE}"
+    chmod 600 "${TOKEN_FILE}"
+  fi
+  export CADDY_SESSION
+  echo "免登录会话已启用（有效期 ${CADDY_SESSION_TTL} 秒）；令牌文件 ${TOKEN_FILE}"
+else
+  CADDY_SESSION=""
+  export CADDY_SESSION
+  echo "免登录会话已关闭（CADDY_SESSION_ENABLED=${CADDY_SESSION_ENABLED}）"
+fi
+export CADDY_SESSION_ENABLED CADDY_SESSION_TTL
+
 # 来源 IP 白名单默认值：内网网段（含 docker 桥接网段）+ Tailscale 网段 + 回环
 # 说明：若你的 Tailscale 子网路由开了 SNAT（默认开），远程访问的来源 IP 会变成
 # tailscale 容器的桥接 IP，已包含在 172.16.0.0/12 内；在 .env 设置 ALLOWED_IPS 可收紧
