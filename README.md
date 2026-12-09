@@ -29,7 +29,7 @@ Tailscale 使用你自己的容器；本仓库只负责 dsh 这一个容器。
 
 ### 快速开始（只改一处）
 
-1. **出镜像**：把本仓库 push 到你的 GitHub，在 Actions → build-image 里手动触发一次（`workflow_dispatch`），等 check / smoke / publish 全部通过。当前 workflow 只保留手动触发，没有启用 push 和每周 schedule；要恢复自动重建，解开 `.github/workflows/docker-image.yml` 顶部的两段注释。Trivy 扫描发现 HIGH/CRITICAL 时该次运行会标红。默认只构建 linux/amd64；NAS 是 ARM 时，把 workflow 里的 platforms 改成 `linux/amd64,linux/arm64`。
+1. **出镜像**：把本仓库 push 到你的 GitHub，在 Actions → build-image 里手动触发一次（`workflow_dispatch`），等 check / smoke / publish 全部通过。当前 workflow 只保留手动触发，没有启用 push 和每周 schedule；要恢复自动重建，解开 `.github/workflows/docker-image.yml` 顶部的两段注释。Trivy 扫描采用「基线差分」：只有**基线外新出现**的 HIGH/CRITICAL 才会让运行标红，已知且上游暂时修不了的（`security/cve-baseline.txt`）不阻断，详见下文「漏洞扫描」。默认只构建 linux/amd64；NAS 是 ARM 时，把 workflow 里的 platforms 改成 `linux/amd64,linux/arm64`。
 2. **部署**：NAS 上新建一个文件夹，把 `docker-compose.yml` 拷进去——文件顶部注释就是完整步骤。如果你 fork 了仓库，把 `image:` 行里的 `dyxang` 换成你的 GitHub 用户名（或同目录建 `.env` 设 `DSH_IMAGE`），然后：
 
    ```bash
@@ -104,9 +104,32 @@ feiyu/                    # 你新建的部署文件夹（名字随意）
 
 关于 SNAT：Tailscale 容器做子网路由时默认开启 SNAT。这样远程访问 Caddy 时，来源 IP 会变成 tailscale 容器的桥接地址；该地址已包含在默认白名单 `172.16.0.0/12` 内。想在 Caddy 里看到设备真实的 tailnet IP（100.x），可以在子网路由上关闭 SNAT（`--snat-subnet-routes=false`）。
 
+## 漏洞扫描
+
+镜像出好之后，CI 会用 Trivy 扫 HIGH/CRITICAL。这里有个现实问题：**有些漏洞短期内就是修不了**——修复版在上游、而升级又是破坏性的。把这类条目一股脑塞进忽略文件，结果是清单越堆越长、再也没人回头看，等上游真修好了也不知道。
+
+所以这里用的是**基线差分**，而不是「全部忽略」或「全部阻断」：
+
+| 情况 | 流水线 | 说明 |
+|---|---|---|
+| 扫到，但基线里没有 | **失败** | 新出现的问题，需要人看 |
+| 扫到，基线里也有 | 通过 | 已知风险，在 Job Summary 里列出 |
+| 基线里有，但扫不到 | 通过 + warning | 上游已修，提示你删掉这行 |
+
+关键在第 3 行：每次运行都会拿基线去比对实际结果，**修好了会主动提醒你删**，清单不会烂在仓库里。
+
+基线文件是 `security/cve-baseline.txt`，判定逻辑是 `build/cve-gate.sh`，报告直接写进 Actions 的 Job Summary（不用翻日志）。收录新条目时必须在注释里写清「为什么现在修不了」和「什么条件下能删」——只写编号不写原因的条目等于把问题藏起来。
+
+**镜像和扫描的关系**：扫描要按本次构建的 digest 精确进行，digest 只有推送完成后才有，所以 scan 排在 publish 之后。但这不影响出镜像——`publish` 阶段镜像就已经推上去了，scan 只决定这次运行的颜色。即便扫描失败，`docker compose pull` 照样能拉到最新镜像。
+
+当前基线里有 23 条，全部卡在上游：
+
+- **22 条 node-tar**（npm 自带 `tar@7.5.22`）：npm 12.2.3 仍声明 `tar ^7.5.22`；修复版 tar 8 是破坏性重写，硬换进去 `npm install` 解压阶段就失败。等 npm 把依赖升到 `>= 8.0.2`。
+- **1 条 golang.org/x/net**（caddy:2 内置 `v0.60.0`）：静态链接进 caddy 二进制，本地换不了，等上游镜像重建。漏洞在 x/net/html，本项目的 Caddyfile 不解析不可信 HTML，实际不可达。
+
 ## 更新
 
-镜像更新：在 Actions → build-image 手动触发一次（`workflow_dispatch`）；如果解开了 workflow 顶部的 schedule 注释，则会每周一自动重建（拉取最新底座补丁与 dsh 新版）。Trivy 扫描发现 HIGH/CRITICAL 漏洞时该次运行会标红，看到后先确认下个版本是否已修，再 `docker compose pull`。NAS 上手动更新：
+镜像更新：在 Actions → build-image 手动触发一次（`workflow_dispatch`）；如果解开了 workflow 顶部的 schedule 注释，则会每周一自动重建（拉取最新底座补丁与 dsh 新版）。扫描结果按基线差分判定：基线外的新漏洞才标红；基线里已经修好的会被提示删除。注意镜像在扫描之前就已经推送完成，扫描失败不影响你 `docker compose pull`。NAS 上手动更新：
 
 ```bash
 docker compose pull && docker compose up -d

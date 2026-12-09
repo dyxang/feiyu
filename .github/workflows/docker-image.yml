@@ -50,7 +50,7 @@ jobs:
       # -s sh：脚本的 shebang 是 /command/with-contenv sh，shellcheck 不认识这个解释器路径
       - name: shellcheck 服务脚本
         run: |
-          shellcheck -s sh s6-overlay/scripts/*.sh s6-overlay/s6-rc.d/*/run build/arch-map.sh
+          shellcheck -s sh s6-overlay/scripts/*.sh s6-overlay/s6-rc.d/*/run build/arch-map.sh build/cve-gate.sh
 
   # ---- 体检第二层：冒烟测试。构建通过 ≠ 能跑，把容器真的跑起来才算数 ----
   smoke:
@@ -163,10 +163,14 @@ jobs:
           cache-to: type=gha,mode=max
 
   scan:
+    # 依赖 publish 是因为要按本次构建的 digest 精确扫描——digest 只有推完才有。
+    # 改成并行就只能扫 latest tag，会撞上「tag 还没更新」的竞态，扫到的可能不是
+    # 这次构建的产物。镜像本身已经在 publish 阶段发出去了，所以扫描失败不影响出镜像，
+    # 它只影响这次运行的颜色（见下方闸门规则）。
     needs: publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7 # .trivyignore 需要随仓库检出
+      - uses: actions/checkout@v7 # security/cve-baseline.txt 需要随仓库检出
 
       - uses: docker/login-action@v4
         with:
@@ -174,7 +178,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Trivy CVE 扫描（发现 HIGH/CRITICAL 则标记失败）
+      # 只产出报告、不在这里判失败：判定交给下一步的闸门，好区分
+      # 「已知且暂时修不了」和「新出现的问题」。
+      - name: Trivy 扫描（生成报告）
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           # 按 digest 精确扫描本次构建产物，避免 latest tag 尚未就绪的竞态
@@ -182,7 +188,14 @@ jobs:
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "1"
+          format: json
+          output: trivy-report.json
+          exit-code: "0"
+
+      # 闸门：基线外的新漏洞才失败；基线里已修复的会提示删除，防止清单腐烂。
+      # 报告写进 Job Summary，Actions 页面直接能看，不用翻日志。
+      - name: CVE 闸门（基线差分）
+        run: sh build/cve-gate.sh trivy-report.json security/cve-baseline.txt
 
   cleanup:
     needs: scan
