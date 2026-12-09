@@ -97,7 +97,7 @@ feiyu/                    # 你新建的部署文件夹（名字随意）
 | 层 | 措施 | 是否影响 NAS 其他应用 |
 |---|---|---|
 | 服务内 | Caddy `remote_ip` 白名单，默认内网+tailnet+回环，`.env` 可收紧 | 否（只作用于 8443 这一个端口） |
-| 服务内 | Caddy basic auth（bcrypt，用户名 `dsh`），通过一次后下发一年期会话 cookie，之后免登录 | 否 |
+| 服务内 | Caddy basic auth（bcrypt，用户名 `dsh`），通过一次后下发 30 天会话 cookie，之后免登录 | 否 |
 | 容器内 | `dsh web` 只绑 127.0.0.1，不直接暴露 | 否 |
 | tailnet | **推荐**：在 Tailscale 管理台配 ACL，限定只有你的设备能访问 NAS | 否（ACL 只管 tailnet 流量） |
 | NAS 防火墙 | **不推荐**：全局规则容易影响 NAS 上其他服务的入站 | 可能误伤 |
@@ -150,7 +150,7 @@ docker compose pull && docker compose up -d
 
 - **403 Forbidden**：来源 IP 不在白名单。远程访问时先确认 Caddy 看到的来源 IP（`docker exec dsh grep '"status":403' /var/log/caddy/access.log*`，访问日志写容器内文件，不再混进 `docker logs`），必要时加进 `ALLOWED_IPS`
 - **401 进不去**：自动生成时密码在 `data/dsh-home/INITIAL_PASSWORD.txt`，或你 `.env` 里设置的密码；用户名固定为 `dsh`
-- **还是天天要输密码**：正常情况下密码只需输一次——通过后 Caddy 会下发一年期 `dsh_session` cookie，之后同一浏览器直接进。仍然反复要密码时按顺序查：
+- **还是天天要输密码**：正常情况下密码只需输一次——通过后 Caddy 会下发 30 天有效期的 `dsh_session` cookie，之后同一浏览器直接进（到期或换浏览器才需要再输）。仍然反复要密码时按顺序查：
   1. 浏览器是不是在用隐私/无痕模式，或设了「关闭时清除 cookie」——这两种情况每次都是新会话，cookie 存不住，属于浏览器行为
   2. `.env` 里是否设了 `CADDY_SESSION_ENABLED=0`（关掉即退回每次都要密码）
   3. 换过域名/端口：cookie 按主机名隔离，`192.168.1.23:8443` 和 `nas:8443` 互不共享，各需登录一次

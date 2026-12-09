@@ -39,7 +39,7 @@ fi
 # 令牌持久化在 $DSH_HOME/.caddy-session-token，重启沿用；删掉该文件并重启容器
 # = 让所有设备上已登录的浏览器一起失效（换密码或怀疑泄露时这么做）。
 : "${CADDY_SESSION_ENABLED:=1}"
-: "${CADDY_SESSION_TTL:=31536000}"   # 一年，单位秒
+: "${CADDY_SESSION_TTL:=2592000}"    # 30 天，单位秒
 if [ "${CADDY_SESSION_ENABLED}" = "1" ]; then
   TOKEN_FILE="${DSH_HOME:-/data/dsh-home}/.caddy-session-token"
   if [ -f "${TOKEN_FILE}" ]; then

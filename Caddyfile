@@ -53,7 +53,7 @@
 			dsh {$CADDY_HASH}
 		}
 
-		# 认证通过后下发一年期会话 cookie。用 +Set-Cookie 而不是 Set-Cookie：
+		# 认证通过后下发会话 cookie（默认 30 天，由 CADDY_SESSION_TTL 控制）。用 +Set-Cookie 而不是 Set-Cookie：
 		# 加号表示追加而不是覆盖，dsh 自己下发的 cookie 不会被冲掉。
 		# 未启用 TLS 时不能加 Secure，否则 cookie 不会回传，登录会一直失效。
 		@issue expression {env.CADDY_SESSION_ENABLED} == "1" && {env.CADDY_SESSION} != ""
